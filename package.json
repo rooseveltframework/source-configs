@@ -20,7 +20,7 @@
     "node": ">=22.5.0"
   },
   "dependencies": {
-    "roosevelt-logger": "2.0.0",
+    "roosevelt-logger": "2.0.1",
     "yargs-parser": "22.0.0"
   },
   "devDependencies": {
