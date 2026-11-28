@@ -1,3 +1,20 @@
+## 2.1.0
+
+- Breaking: Fixed overly aggressive typecasting. A config whose `default` is a non-empty string is no longer typecast, so a value like `'01234'` or `'true'` stays a string instead of becoming `1234` or `true`. Configs with any other default, an empty string default, or no default are typecast as before.
+- Breaking: Fixed user-defined function key order bug. User-defined functions now run after the other configs at their level are sourced, so they can read siblings declared after them. Previously those siblings were `undefined`.
+- Fixed a security bug that caused `safelyPrintSchema` to print `secret` configs nested in groups unmasked.
+- Fixed a security bug that caused `printHelp` to print the default value of `secret` configs.
+- Fixed a bug that caused `printHelp` to leave out configs nested in groups.
+- Fixed a bug that caused `printHelp` to print object defaults as `[object Object]`. They are now printed as JSON.
+- Fixed a bug that ignored the documented `'envVar'` and `'commandLineArg'` string names for the built-in sources.
+- Fixed a bug that caused enums to reject valid numeric or boolean values supplied as strings, e.g. from environment variables, because enums were checked before typecasting.
+- Fixed a bug that caused enums to reject array configs whose entries were all valid values.
+- Fixed a bug that ignored a single short command line flag given as a string, e.g. `commandLineArg: '-p'`.
+- Fixed a crash when a custom source is `null`.
+- Fixed a crash or stack overflow when a schema entry is `null` or a string other than `'user-defined function'`. Schema entries that aren't an object or a function are now logged as errors and set to `null`.
+- Fixed a bug that caused source-configs to add a `sources` property to the options object passed in.
+- Updated dependencies.
+
 ## 2.0.1
 
 - Implemented a better fix for the bug that caused the config returned by a `transform` function to be discarded, so a transform that builds a new config now works as well as one that mutates the config it was given. A transform that returns nothing continues to work as before.
