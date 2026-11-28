@@ -21,6 +21,9 @@ describe('Command Line Arguments', () => {
   --http-method               example enum (default: http)
   --no-default                enum with no default
   --swd, --string-no-default  string with no default
+  --web-http-method           http method (default: http)
+  --web-host                  web host url (default: localhost)
+  --web-port                  web port (default: 8081)
 `
     assert.deepStrictEqual(config.printHelp(), resultingMenu)
   })
@@ -43,7 +46,27 @@ describe('Command Line Arguments', () => {
       descOnly: { desc: 'has no other metadata' }
     })
 
-    // a config with no default takes its own name as its value, which a group of configs would never do
+    // a config with no default takes its own name as its value
     assert.deepStrictEqual(config, { describedOnly: 'describedOnly', descOnly: 'descOnly' })
+  })
+})
+
+describe('Help menu edge cases', () => {
+  const sourceConfig = require('../source-configs')
+
+  it('should include configs nested in groups', () => {
+    const config = sourceConfig({ ws: { port: { commandLineArg: '--ws-port', description: 'port', default: 1 } } })
+    assert.strictEqual(config.printHelp(), 'Options:\n  --ws-port                   port (default: 1)\n')
+  })
+
+  it('should mask the default of a secret config', () => {
+    const config = sourceConfig({ pass: { commandLineArg: '--pass', default: 'hunter2', secret: true } })
+    assert.strictEqual(config.printHelp().includes('hunter2'), false)
+    assert.strictEqual(config.printHelp().includes('(default: ********)'), true)
+  })
+
+  it('should print an object default as JSON', () => {
+    const config = sourceConfig({ opts: { commandLineArg: '--opts', default: { a: 1 } } })
+    assert.strictEqual(config.printHelp().includes('(default: {"a":1})'), true)
   })
 })

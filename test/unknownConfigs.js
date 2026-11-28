@@ -5,10 +5,7 @@ const Module = require('node:module')
 const loggerPath = require.resolve('roosevelt-logger')
 const sourceConfigsPath = require.resolve('../source-configs')
 
-/**
- * Load a fresh copy of source-configs with a stand-in for roosevelt-logger, so the warnings this feature emits can be inspected
- * @return {Object} - the module and the logs it wrote
- */
+// load a fresh copy of source-configs with a stand-in for roosevelt-logger, so the warnings this feature emits can be inspected
 function requireWithLoggerStub () {
   const logs = { warn: [], error: [] }
 
@@ -29,7 +26,7 @@ function requireWithLoggerStub () {
   stub.loaded = true
   stub.exports = LoggerStub
 
-  // source-configs grabs the logger when it is required, so the stub only needs to stand in for that moment
+  // stub roosevelt-logger only while source-configs is being required
   const realLogger = require.cache[loggerPath]
   require.cache[loggerPath] = stub
   delete require.cache[sourceConfigsPath]
@@ -119,7 +116,7 @@ describe('unknown configs', () => {
       sources: [{ ex: true }]
     })
 
-    // exBool and exString both start with it, but neither is a plausible misspelling of a two letter name
+    // exBool and exString share the prefix but are not misspellings of a two letter name
     assert.deepStrictEqual(config.unknownConfigs, [{ path: 'ex', suggestions: [] }])
   })
 
@@ -165,7 +162,7 @@ describe('unknown configs', () => {
   })
 
   it('should not inspect the contents of a config whose schema entry is a primitive', () => {
-    // apiRoute is a primitive, so an object supplied to it is a value, not a level of the schema to check keys against
+    // an object supplied to the apiRoute primitive is a value, not a level of the schema
     config = sourceConfig(schema, {
       sources: [{ apiRoute: { anythingGoesInHere: true } }]
     })

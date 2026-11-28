@@ -27,7 +27,7 @@ describe('exposed features', () => {
   })
 
   it('should leave an earlier config untouched when a second one is sourced', () => {
-    // two libraries sourcing configs in the same process each need to keep the config they asked for
+    // each call keeps its own config
     const first = sourceConfig({ alpha: { default: 'a' } })
     const second = sourceConfig({ beta: { default: 'b' } })
 
@@ -43,7 +43,6 @@ describe('exposed features', () => {
   })
 
   it('should not leave the features on the module itself', () => {
-    // they used to live here, where a second call would overwrite what the first one left behind
     sourceConfig({ alpha: { default: 'a' } })
 
     assert.strictEqual(sourceConfig.configs, undefined)

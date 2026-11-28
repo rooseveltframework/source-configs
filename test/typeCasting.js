@@ -65,3 +65,12 @@ describe('Type casting', function () {
     assert.strictEqual(config.blank, '')
   })
 })
+
+describe('Type casting configs declared as strings', () => {
+  it('should leave a numeric-looking value alone when the default is a non-empty string', () => {
+    process.env.ZIP_TEST = '01234'
+    const config = require('../source-configs')({ zip: { envVar: 'ZIP_TEST', default: '00000' }, flag: { default: 'true' } })
+    delete process.env.ZIP_TEST
+    assert.deepStrictEqual(config, { zip: '01234', flag: 'true' })
+  })
+})

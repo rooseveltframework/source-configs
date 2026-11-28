@@ -24,3 +24,21 @@ describe('User-defined functions', function () {
     assert.deepStrictEqual(sourceConfig(schema).userFunction, null)
   })
 })
+
+describe('User-defined function ordering', () => {
+  it('should see sibling configs declared after it while keeping the schema key order', () => {
+    const config = require('../source-configs')({
+      url: c => c.host + ':' + c.port,
+      host: { default: 'localhost' },
+      port: { default: 80 }
+    })
+
+    assert.strictEqual(config.url, 'localhost:80')
+    assert.deepStrictEqual(Object.keys(config), ['url', 'host', 'port'])
+  })
+
+  it('should let a later user-defined function see the result of an earlier one', () => {
+    const config = require('../source-configs')({ a: () => 1, b: c => c.a + 1 })
+    assert.deepStrictEqual(config, { a: 1, b: 2 })
+  })
+})
