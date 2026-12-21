@@ -1,6 +1,7 @@
 {
   "name": "source-configs",
   "description": "🎛 A Node.js module that allows you to declaratively define a hierarchy of configuration values for your app from command line arguments, environment variables, or defaults based on a JSON schema you define within your app.",
+  "version": "2.1.0",
   "author": "Roosevelt Framework Team <rooseveltframework@gmail.com>",
   "contributors": [
     {
@@ -8,35 +9,44 @@
       "url": "https://github.com/rooseveltframework/source-configs/graphs/contributors"
     }
   ],
-  "version": "2.1.0",
+  "license": "CC-BY-4.0",
+  "homepage": "https://rooseveltframework.org/docs/source-configs/latest",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rooseveltframework/source-configs.git"
+  },
+  "funding": "https://www.paypal.com/donate/?hosted_button_id=2L2X8GRXZCGJ6",
+  "keywords": [
+    "config",
+    "configuration",
+    "configs",
+    "json schema",
+    "environment variables",
+    "command line arguments",
+    "cli",
+    "defaults",
+    "roosevelt"
+  ],
+  "main": "source-configs.js",
   "files": [
     "source-configs.js",
     "*.md"
   ],
-  "homepage": "https://rooseveltframework.org/docs/source-configs/latest",
-  "license": "CC-BY-4.0",
-  "main": "source-configs.js",
   "engines": {
     "node": ">=22.5.0"
   },
   "dependencies": {
-    "roosevelt-logger": "2.0.0",
-    "yargs-parser": "22.0.0"
+    "roosevelt-logger": "2.0.1",
+    "yargs-parser": "22.0.1"
   },
   "devDependencies": {
     "standard": "17.1.2"
   },
   "scripts": {
-    "coverage": "node --env-file=test/silent.env --test --experimental-test-coverage --test-coverage-include=source-configs.js",
     "lint": "standard",
     "test": "node --env-file=test/silent.env --test",
     "test-log": "node --test",
-    "test-debug": "node --inspect-brk --test"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git://github.com/rooseveltframework/source-configs.git"
-  },
-  "keywords": [],
-  "funding": "https://www.paypal.com/donate/?hosted_button_id=2L2X8GRXZCGJ6"
+    "test-debug": "node --inspect-brk --test",
+    "coverage": "node --env-file=test/silent.env --test --experimental-test-coverage --test-coverage-include=source-configs.js"
+  }
 }
