@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "roosevelt-logger": "2.0.0",
-    "yargs-parser": "22.0.0"
+    "yargs-parser": "22.0.1"
   },
   "devDependencies": {
     "standard": "17.1.2"
