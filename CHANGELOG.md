@@ -1,3 +1,19 @@
+## 2.1.1
+
+- Added a warning for unrecognized names in `sources`, e.g. `'enviroment variable'`.
+- Fixed command line flags and arrays being typecast for configs with a non-empty string default, e.g. `--node-version 22.10` becoming `22.1`.
+- Fixed enums rejecting valid strings that look like numbers or booleans, e.g. `'22'` in `['20', '22']`.
+- Fixed enums with a string default rejecting valid numbers and booleans supplied as strings, e.g. `'true'` for `[true, false, 'auto']`.
+- Fixed large integers being typecast to a different number, e.g. `'123456789012345678'` becoming `123456789012345680`.
+- Fixed configs that only set `secret`, or that have a `null` description, being treated as groups of configs.
+- Fixed groups crashing or being discarded when they contain a config named `values` or a user-defined function named `description` or `values`.
+- Fixed command line flags with a period in their name, e.g. `--server.port`, setting configs to an object.
+- Fixed configs with a period in their name, e.g. `example.com`, ignoring custom sources.
+- Fixed `safelyPrintSchema` showing secrets in values built by user-defined functions or added by `transform`, e.g. `db://app:hunter2@localhost`.
+- Fixed a crash when a `transform` function returns a frozen object.
+- Fixed `printHelp` not putting a space between a long list of flags and its description.
+- Updated dependencies.
+
 ## 2.1.0
 
 - Breaking: Fixed overly aggressive typecasting. A config whose `default` is a non-empty string is no longer typecast, so a value like `'01234'` or `'true'` stays a string instead of becoming `1234` or `true`. Configs with any other default, an empty string default, or no default are typecast as before.

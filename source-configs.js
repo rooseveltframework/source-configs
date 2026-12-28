@@ -1,18 +1,15 @@
 const Logger = require('roosevelt-logger')
 const yargsParser = require('yargs-parser')
 
-// what printHelp and safelyPrintSchema show in place of a config marked secret
+// what printHelp and safelyPrintSchema show in place of a secret
 const SECRET_MASK = '********'
+
+// yargs-parser options that keep the periods in flag names and leave numbers as strings
+const RAW = { configuration: { 'dot-notation': false, 'parse-numbers': false } }
 
 function sourceConfigs (schema, config) {
   // ensure config is an object
   config = config || {}
-
-  // set default source priority when unset without altering the caller's config object
-  const sources = config.sources || [
-    'command line',
-    'environment variable'
-  ]
 
   // setup the logger
   const logger = new Logger({
@@ -22,42 +19,78 @@ function sourceConfigs (schema, config) {
   })
 
   // disable logging if config turns it off
-  if (config.logging === false) {
-    logger.disableLogging()
-  }
+  if (config.logging === false) logger.disableLogging()
+
+  // set default source priority when unset and use one name for each built-in source
+  const sources = (config.sources || ['command line', 'environment variable']).map(source => {
+    const name = typeof source === 'string' ? source : source?.name
+    if (name === 'command line' || name === 'commandLineArg') return 'command line'
+    if (name === 'environment variable' || name === 'envVar') return 'environment variable'
+
+    // warn about a name that no built-in source has, e.g. a misspelling, and suggest every name if none are similar
+    if (source && typeof source === 'string') {
+      const names = ['command line', 'commandLineArg', 'environment variable', 'envVar']
+      const similar = similarNames(source, names)
+      logger.warn(`Warning: Trying to use the source "${source}", but there is no built-in source by that name. Did you mean: ${(similar.length ? similar : names).join(', ')}?`)
+    }
+    return source
+  })
 
   // parse cli args
   const commandLineArgs = yargsParser(process.argv.slice(2))
+  const rawArgs = yargsParser(process.argv.slice(2), RAW)
 
   // build the configuration
-  let configs = parseObject('', schema, commandLineArgs, sources, logger)
+  let configs = parseObject([], schema, { commandLineArgs, rawArgs, sources, logger })
 
-  // warn about configs supplied by a custom source object that the schema doesn't define, e.g. misspellings
-  const unknownConfigs = config.suggestions === false ? [] : findUnknownConfigs(schema, sources)
-  for (const unknown of unknownConfigs) {
-    if (unknown.suggestions.length) logger.warn('Warning: Trying to set config.' + unknown.path + ', but the schema does not define that config. Did you mean: ' + unknown.suggestions.join(', ') + '?')
-    else logger.warn('Warning: Trying to set config.' + unknown.path + ', but the schema does not define that config.')
+  // remember the secrets before a transform function can change or remove them
+  const secrets = new Set()
+  findSecrets('', schema, configs, secrets)
+
+  // warn about configs supplied by a custom source that the schema doesn't define, e.g. misspellings
+  const unknownConfigs = []
+  if (config.suggestions !== false) {
+    for (const source of sources) {
+      if (isPlainObject(source)) findUnknownConfigs('', schema, source, unknownConfigs)
+    }
+  }
+  for (const { path, suggestions } of unknownConfigs) {
+    const suggestion = suggestions.length ? ` Did you mean: ${suggestions.join(', ')}?` : ''
+    logger.warn(`Warning: Trying to set config.${path}, but the schema does not define that config.${suggestion}`)
   }
 
   // run transformation on config if function is in use
   if (typeof config.transform === 'function') {
     const transformed = config.transform(configs, commandLineArgs)
-    if (transformed !== undefined) {
-      configs = transformed
-    }
+    if (transformed !== undefined) configs = transformed
   }
 
-  const printHelp = function () {
-    return 'Options:\n' + helpLines(schema).join('')
-  }
+  // expose the features as non-enumerable properties of the config, unless it can't be extended, e.g. it is null or frozen
+  const features = {
+    commandLineArgs,
+    yargsParser,
+    printHelp: () => 'Options:\n' + helpMenu(schema),
+    safelyPrintSchema: () => {
+      // add secrets that changed since they were sourced
+      findSecrets('', schema, configs, secrets)
 
-  const safelyPrintSchema = function () {
-    return redactSecrets(schema, configs)
-  }
+      // list the text of every secret, as is and url encoded
+      const secretText = []
+      for (const secret of secrets) {
+        if (isContainer(secret)) {
+          // the loop also visits values added to the set along the way
+          for (const key in secret) secrets.add(secret[key])
+        } else if (secret && (typeof secret === 'string' || typeof secret === 'number')) {
+          secretText.push(String(secret), encodeURIComponent(String(secret).toWellFormed()))
+        }
+      }
 
-  // expose the features as non-enumerable properties of the config this call produced
-  const features = { commandLineArgs, yargsParser, printHelp, safelyPrintSchema, unknownConfigs }
-  if (typeof configs === 'object' && configs !== null) {
+      // mask the longest first in case one secret contains another
+      return redactSecrets(schema, configs, secretText.sort((a, b) => b.length - a.length))
+    },
+    unknownConfigs
+  }
+  if (Object.isExtensible(configs)) {
     for (const name in features) {
       // a config the schema defines with the same name takes precedence
       if (!Object.hasOwn(configs, name)) {
@@ -69,329 +102,231 @@ function sourceConfigs (schema, config) {
   return configs
 }
 
-// build the help menu lines for every config in the schema that listens for a command line argument, including nested ones
-function helpLines (schemaObject) {
-  const lines = []
-  for (const configName in schemaObject) {
-    const item = schemaObject[configName]
-    if (!isPlainObject(item)) continue
-    if (!isPrimitive(item)) {
-      lines.push(...helpLines(item))
+// recursively source every config in the schema
+function parseObject (path, schemaObject, context) {
+  const { commandLineArgs, rawArgs, sources, logger } = context
+  const config = {}
+
+  for (const key in schemaObject) {
+    const entry = schemaObject[key]
+    const newPath = [...path, key]
+    const name = newPath.join('.')
+
+    // user-defined functions run after the rest of this level is sourced. setting the key now keeps the schema's key order
+    if (typeof entry === 'function') {
+      config[key] = undefined
       continue
     }
-    if (item.commandLineArg === undefined) continue
-
-    let line = '  '
-    if (isNameList(item.commandLineArg)) {
-      const args = item.commandLineArg.slice()
-      args.sort((a, b) => a.length - b.length)
-      line += args.join(', ')
-    } else {
-      line += item.commandLineArg
-    }
-    if (line.length < 30) {
-      line += ' '.repeat(30 - line.length)
-    }
-    // accept both description and its desc alias
-    const description = typeof item.description === 'string' ? item.description : item.desc
-    if (description !== undefined) {
-      line += description
-    }
-    if (item.default !== undefined) {
-      line += ` (default: ${formatDefault(item)})`
-    }
-    lines.push(line + '\n')
-  }
-  return lines
-}
-
-// render a config's default for the help menu, hiding it when the config is secret
-function formatDefault (item) {
-  if (item.secret) return SECRET_MASK
-  if (typeof item.default === 'object' && item.default !== null) return JSON.stringify(item.default)
-  return String(item.default)
-}
-
-// copy a config, masking every value the schema marks secret at any depth
-function redactSecrets (schemaObject, configObject) {
-  const redacted = {}
-  for (const key in configObject) {
-    const val = configObject[key]
-    const schemaEntry = isPlainObject(schemaObject) ? schemaObject[key] : undefined
-    if (isPlainObject(schemaEntry) && isPrimitive(schemaEntry)) {
-      redacted[key] = schemaEntry.secret ? SECRET_MASK : val
-    } else if (isPlainObject(schemaEntry) && isPlainObject(val)) {
-      redacted[key] = redactSecrets(schemaEntry, val)
-    } else {
-      redacted[key] = val
-    }
-  }
-  return redacted
-}
-
-// get a value from a config object by its period-delimited path
-function getFromConfig (data, path) {
-  let pointer = data
-  const sections = path.split('.')
-  let i = 0
-  while (i < sections.length) {
-    // stop when there is no object to walk into, including null
-    if (pointer === null || typeof pointer !== 'object') return undefined
-    pointer = pointer[sections[i]]
-    if (pointer === undefined) break
-    i++
-  }
-  return pointer
-}
-
-// recursive function to go through config schema and generate configuration
-function parseObject (path, obj, commandLineArgs, sources, logger) {
-  const config = {}
-  const userDefinedFunctions = []
-
-  for (const key in obj) {
-    const newPath = path === '' ? key : path + '.' + key
-    const entry = obj[key]
 
     // log an error for a user-defined function placeholder that was never implemented
     if (entry === 'user defined function' || entry === 'user-defined function') {
-      logger.error(`Error: Expected user-defined function to be implemented in app level code for schema.${newPath}...`)
+      logger.error(`Error: Expected user-defined function to be implemented in app level code for schema.${name}...`)
       logger.error('Setting field to null')
       config[key] = null
       continue
-    } else if (typeof entry === 'function') {
-      // run user-defined functions after the rest of this level is sourced. the key is claimed now to keep the schema's key order
-      config[key] = undefined
-      userDefinedFunctions.push(key)
-      continue
-    } else if (!isPlainObject(entry)) {
-      logger.error(`Error: schema.${newPath} must be an object describing a config, a group of configs, or a user-defined function. Setting field to null`)
+    }
+
+    if (!isPlainObject(entry)) {
+      logger.error(`Error: schema.${name} must be an object describing a config, a group of configs, or a user-defined function. Setting field to null`)
       config[key] = null
       continue
     }
 
-    // recurse if the current object is not a primitive (has 'desc', 'envVar', 'default' fields)
-    if (!isPrimitive(entry)) {
-      config[key] = parseObject(newPath, entry, commandLineArgs, sources, logger)
-    } else {
-      // grab the config result from command line args, environment variables, or defaults
-      let configResult = checkConfig(newPath, entry, commandLineArgs, sources)
-
-      // typecast the strings in an array, e.g. ['2', 'false'] -> [2, false], leaving entries that are not strings as they are
-      if (Array.isArray(configResult)) {
-        configResult = configResult.map(arrayEntry => typeof arrayEntry === 'string' ? typeCastEntry(arrayEntry) : arrayEntry)
-      }
-
-      // typecast strings that could be numbers or booleans ('2' -> 2, 'false' -> false) unless the default is a non-empty string. an empty string default is typecast like no default
-      if (typeof configResult === 'string' && !(typeof entry.default === 'string' && entry.default !== '')) {
-        configResult = typeCastEntry(configResult)
-      }
-
-      // if value is an enum, make sure it is valid. this runs after typecasting so '8081' matches 8081
-      if (entry.values !== undefined) {
-        configResult = checkEnum(newPath, configResult, entry, logger)
-      }
-
-      config[key] = configResult
+    if (isGroup(entry)) {
+      config[key] = parseObject(newPath, entry, context)
+      continue
     }
+
+    // use the first source that sets the config. raw is its value before any typecasting
+    let raw
+    let value
+    for (const source of sources) {
+      if (source === 'command line') {
+        // parse the flag names too so they match the keys yargs-parser stored
+        for (const flag in yargsParser([].concat(entry.commandLineArg ?? []), RAW)) {
+          if (flag === '_') continue // positional arguments
+          raw ??= rawArgs[flag] ?? commandLineArgs[flag]
+          value ??= commandLineArgs[flag] ?? rawArgs[flag]
+        }
+      } else if (source === 'environment variable') {
+        for (const envVar of [].concat(entry.envVar ?? [])) raw ??= process.env[envVar]
+      } else {
+        // follow the config's path through a custom source
+        raw = newPath.reduce((parent, part) => typeof parent === 'object' ? parent?.[part] : undefined, source)
+      }
+      if (raw !== undefined) break
+    }
+
+    // fall back to the default, or to the config's name if it has no default
+    if (raw === undefined) raw = entry.default === undefined ? name : entry.default
+
+    // typecast strings that look like numbers or booleans, e.g. '2' -> 2 and 'false' -> false
+    value ??= raw
+    value = Array.isArray(value) ? value.map(typeCast) : typeCast(value)
+
+    if (entry.values !== undefined) {
+      // an enum accepts the raw value or the typecast one. every entry in an array has to be accepted
+      const accepted = [raw, value].find(form => [].concat(form).every(item => entry.values.includes(item)))
+      if (accepted !== undefined) {
+        value = accepted
+      } else if (entry.default !== undefined) {
+        logger.warn(`Warning: Trying to set config.${name} and found invalid enum value. Setting to default: ${entry.default}`)
+        logger.warn(`Accepted values are: ${entry.values.join(', ')}`)
+        value = entry.default
+      } else {
+        logger.error(`Error: Trying to set config.${name} and found invalid enum value and no default found. Set to null`)
+        logger.error(`Accepted values are: ${entry.values.join(', ')}`)
+        value = null
+      }
+    } else if (typeof entry.default === 'string' && entry.default !== '') {
+      // a config with a non-empty string default isn't typecast
+      value = raw
+    }
+
+    // copy arrays so changes to the config don't affect the schema or a custom source
+    config[key] = Array.isArray(value) ? [...value] : value
   }
 
-  for (const key of userDefinedFunctions) {
-    config[key] = obj[key](config)
+  // run user-defined functions
+  for (const key in schemaObject) {
+    if (typeof schemaObject[key] === 'function') config[key] = schemaObject[key](config)
   }
 
   return config
 }
 
-// try getting config item from various locations
-function checkConfig (path, configObject, commandLineArgs, sources) {
-  let value
-
-  for (const source of sources) {
-    const sourceName = typeof source === 'string' ? source : source?.name
-
-    if (sourceName === 'command line' || sourceName === 'commandLineArg') {
-      value = fromCommandLine(configObject.commandLineArg, commandLineArgs)
-    } else if (sourceName === 'environment variable' || sourceName === 'envVar') {
-      value = fromEnvironment(configObject.envVar)
-    } else if (typeof source === 'object' && source !== null) {
-      // handle custom type
-      value = getFromConfig(source, path)
-    }
-
-    if (value !== undefined) break
-  }
-
-  // if no value was set try to use the default
-  if (value === undefined && configObject.default !== undefined) {
-    value = configObject.default
-  }
-
-  // if value is still not set make it the config's name
-  if (value === undefined) {
-    value = path
-  }
-
-  return value
-}
-
-// look up a config's command line argument(s)
-function fromCommandLine (names, commandLineArgs) {
-  if (names === undefined) return undefined
-  // parse the names the same way the command line was parsed so they match the keys yargs-parser stored
-  const parsedArgs = yargsParser(isNameList(names) ? names : [names])
-  for (const arg in parsedArgs) {
-    if (arg !== '_' && commandLineArgs[arg] !== undefined) return commandLineArgs[arg]
-  }
-  return undefined
-}
-
-// look up a config's environment variable(s)
-function fromEnvironment (names) {
-  if (names === undefined) return undefined
-  for (const envVar of isNameList(names) ? names : [names]) {
-    if (Object.hasOwn(process.env, envVar)) return process.env[envVar]
-  }
-  return undefined
-}
-
-// type cast strings into the correct type (string -> number, boolean)
-function typeCastEntry (entryString) {
-  if (entryString.match(/^-?\d+(\.\d+)?$/)) {
-    // number, including negatives and decimals
-    return Number(entryString)
-  } else if (['true', 'false'].includes(entryString.toLowerCase())) {
-    // boolean
-    return entryString.toLowerCase() === 'true'
-  } else {
-    // string
-    return entryString
-  }
-}
-
-// check if the configResult is valid with the configObject's accepted values. an array is valid when the values list it as a whole or list every one of its entries
-function checkEnum (path, configResult, configObject, logger) {
-  const valid = configObject.values.includes(configResult) ||
-    (Array.isArray(configResult) && configResult.every(entry => configObject.values.includes(entry)))
-
-  if (!valid) {
-    if (configObject.default !== undefined) {
-      logger.warn('Warning: Trying to set config.' + path + ' and found invalid enum value. Setting to default: ' + configObject.default)
-      logger.warn('Accepted values are: ' + configObject.values.join(', '))
-      configResult = configObject.default
-    } else {
-      logger.error('Error: Trying to set config.' + path + ' and found invalid enum value and no default found. Set to null')
-      logger.error('Accepted values are: ' + configObject.values.join(', '))
-      configResult = null
-    }
-  }
-
-  return configResult
-}
-
-// find configs supplied by custom source objects that the schema does not define. built-in sources are skipped
-function findUnknownConfigs (schema, sources) {
-  const unknownConfigs = []
-  const seen = new Set()
-
-  for (const source of sources) {
-    // skip the built-in sources, including the object form that merely names one
-    if (!isPlainObject(source)) continue
-    if (source.name === 'commandLineArg' || source.name === 'envVar') continue
-
-    walkSource('', schema, source, unknownConfigs, seen)
-  }
-
-  return unknownConfigs
-}
-
-// recursive function to walk a custom source object alongside the schema looking for configs the schema does not define
-function walkSource (path, schemaObject, sourceObject, unknownConfigs, seen) {
+// recursively collect the configs in a custom source that the schema doesn't define
+function findUnknownConfigs (prefix, schemaObject, sourceObject, unknownConfigs) {
   for (const key in sourceObject) {
-    // skip undefined values
-    if (sourceObject[key] === undefined) continue
+    const path = prefix + key
 
-    const newPath = path === '' ? key : path + '.' + key
-
-    if (!Object.hasOwn(schemaObject, key)) {
-      if (seen.has(newPath)) continue
-      seen.add(newPath)
-      unknownConfigs.push({ path: newPath, suggestions: suggestConfigs(key, Object.keys(schemaObject)) })
+    if (Object.hasOwn(schemaObject, key)) {
+      if (isGroup(schemaObject[key]) && isPlainObject(sourceObject[key])) {
+        findUnknownConfigs(path + '.', schemaObject[key], sourceObject[key], unknownConfigs)
+      }
       continue
     }
 
-    const schemaEntry = schemaObject[key]
+    // skip undefined values and configs already found in another source
+    if (sourceObject[key] === undefined || unknownConfigs.some(unknown => unknown.path === path)) continue
 
-    // skip user-defined functions and primitives, including primitives whose default is an object
-    if (!isPlainObject(schemaEntry) || isPrimitive(schemaEntry)) continue
-
-    if (isPlainObject(sourceObject[key])) {
-      walkSource(newPath, schemaEntry, sourceObject[key], unknownConfigs, seen)
-    }
+    unknownConfigs.push({ path, suggestions: similarNames(key, Object.keys(schemaObject)) })
   }
 }
 
-// find the configs a misspelling most likely meant
-function suggestConfigs (name, candidates) {
+// list up to 3 candidates that are similar to a name, closest first
+function similarNames (name, candidates) {
   return candidates
     .map(candidate => {
-      return { candidate, distance: levenshteinDistance(name.toLowerCase(), candidate.toLowerCase()) }
+      // row[i] is the levenshtein distance between the letters of the name so far and the first i letters of the candidate
+      let row = Array.from({ length: candidate.length + 1 }, (_, i) => i)
+      for (const letter of name.toLowerCase()) {
+        const nextRow = [row[0] + 1]
+        for (let i = 1; i <= candidate.length; i++) {
+          nextRow[i] = Math.min(row[i] + 1, nextRow[i - 1] + 1, row[i - 1] + (letter === candidate[i - 1].toLowerCase() ? 0 : 1))
+        }
+        row = nextRow
+      }
+      return { candidate, distance: row.at(-1) }
     })
-    // allow more typos for longer words
+    // allow more typos in longer names
     .filter(({ candidate, distance }) => distance <= Math.max(1, Math.floor(Math.max(name.length, candidate.length) / 3)))
     .sort((a, b) => a.distance - b.distance)
     .slice(0, 3)
     .map(({ candidate }) => candidate)
 }
 
-// calculate the Levenshtein distance between two strings: how many single character insertions, deletions, or substitutions it takes to turn one into the other
-function levenshteinDistance (a, b) {
-  if (a === b) return 0
+// recursively build the help menu line of every config in the schema that has a command line argument
+function helpMenu (schemaObject) {
+  let menu = ''
+  for (const key in schemaObject) {
+    const entry = schemaObject[key]
+    if (isGroup(entry)) {
+      menu += helpMenu(entry)
+    } else if (entry?.commandLineArg !== undefined) {
+      // list the shortest names first and line up the descriptions
+      const names = [].concat(entry.commandLineArg).sort((a, b) => a.length - b.length).join(', ')
+      menu += `  ${names} `.padEnd(30) + (entry.description ?? entry.desc ?? '')
 
-  // keep only the previous and current rows of the distance matrix
-  let previousRow = []
-  let currentRow = []
-  for (let i = 0; i <= b.length; i++) previousRow[i] = i
-
-  for (let i = 1; i <= a.length; i++) {
-    currentRow[0] = i
-    for (let j = 1; j <= b.length; j++) {
-      const substitutionCost = a[i - 1] === b[j - 1] ? 0 : 1
-      currentRow[j] = Math.min(
-        previousRow[j] + 1, // deletion
-        currentRow[j - 1] + 1, // insertion
-        previousRow[j - 1] + substitutionCost // substitution
-      )
+      if (entry.default !== undefined) {
+        let defaultValue = entry.default
+        if (entry.secret) defaultValue = SECRET_MASK
+        else if (typeof defaultValue === 'object') defaultValue = JSON.stringify(defaultValue)
+        menu += ` (default: ${defaultValue})`
+      }
+      menu += '\n'
     }
-    const swap = previousRow
-    previousRow = currentRow
-    currentRow = swap
   }
-
-  return previousRow[b.length]
+  return menu
 }
 
-// check if a configObject is a primitive, meaning it is empty or has config metadata such as default, commandLineArg, description, values, or envVar
-function isPrimitive (configObject) {
-  return typeof configObject.description !== 'object' && // a description that is an object is a nested config, not metadata
-    typeof configObject.desc !== 'object' && // same for desc
-    (Object.keys(configObject).length === 0 ||
-    configObject.default !== undefined ||
-    configObject.commandLineArg !== undefined ||
-    configObject.description !== undefined ||
-    configObject.desc !== undefined ||
-    configObject.values !== undefined ||
-    configObject.envVar !== undefined)
+// recursively collect the value of every secret in a config
+function findSecrets (prefix, schemaObject, configObject, secrets) {
+  for (const key in schemaObject) {
+    const entry = schemaObject[key]
+    const path = prefix + key
+    const value = configObject?.[key]
+    if (isGroup(entry)) findSecrets(path + '.', entry, value, secrets)
+    // skip secrets that aren't set, which have their own path as their value
+    else if (entry?.secret && value !== path) secrets.add(value)
+  }
 }
 
-// check if a schema's commandLineArg or envVar lists several names rather than naming one. only the first entry is examined
-function isNameList (schemaValue) {
-  return Array.isArray(schemaValue) && (typeof schemaValue[0]) === 'string'
+// recursively copy a config, masking every config marked secret. in anything the schema doesn't describe, e.g. what user-defined functions return, only the text of those secrets is masked
+function redactSecrets (schemaObject, configObject, secretText, copies = new Map()) {
+  const redacted = Array.isArray(configObject) ? [] : {}
+  copies.set(configObject, redacted)
+  for (const key in configObject) {
+    const entry = schemaObject?.[key]
+    const value = configObject[key]
+    redacted[key] = value
+
+    if (isGroup(entry) && isPlainObject(value)) {
+      redacted[key] = redactSecrets(entry, value, secretText, copies)
+    } else if (isPlainObject(entry) && !isGroup(entry)) {
+      if (entry.secret) redacted[key] = SECRET_MASK
+    } else if (isContainer(value)) {
+      // copy each object once since they can be circular
+      redacted[key] = copies.get(value) ?? redactSecrets(undefined, value, secretText, copies)
+    } else if (typeof value === 'string' || typeof value === 'number' || value instanceof URL) {
+      const text = secretText.reduce((text, secret) => text.replaceAll(secret, SECRET_MASK), String(value))
+      if (text !== String(value)) redacted[key] = text
+    }
+  }
+  return redacted
 }
 
-// check if a value is a plain object rather than a function, scalar, null, or array. in a schema, only these can describe a config or a group of configs
+// typecast a string that looks like a number or boolean
+function typeCast (value) {
+  if (typeof value !== 'string') return value
+
+  // integers too large for a number to hold exactly stay strings
+  if (/^-?\d+(\.\d+)?$/.test(value) && Number.isSafeInteger(Math.trunc(value))) return Number(value)
+
+  if (/^(true|false)$/i.test(value)) return value.toLowerCase() === 'true'
+  return value
+}
+
+// check if a schema entry is a group of configs
+function isGroup (entry) {
+  if (!isPlainObject(entry)) return false
+
+  // these are only objects or functions when they are the names of configs in a group
+  if ([entry.description, entry.desc, entry.secret, entry.values].some(item => isPlainObject(item) || typeof item === 'function')) return true
+
+  // a config is empty, only has a secret flag, or has any other metadata
+  return Object.keys(entry).some(key => key !== 'secret') &&
+    ['default', 'commandLineArg', 'envVar', 'description', 'desc', 'values'].every(key => entry[key] === undefined)
+}
+
+// check if a value is an object other than null or an array
 function isPlainObject (value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// check if a value is an array or an object that isn't an instance of a class, e.g. a date
+function isContainer (value) {
+  return Array.isArray(value) || (isPlainObject(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value)))
 }
 
 module.exports = sourceConfigs

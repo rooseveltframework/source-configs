@@ -20,7 +20,7 @@ describe('User-defined functions', function () {
     assert.deepStrictEqual(sourceConfig(schema).userFunction, true)
   })
 
-  it('should expect user-defined function is undefined', function () {
+  it('should set a user-defined function that was never implemented to null', function () {
     assert.deepStrictEqual(sourceConfig(schema).userFunction, null)
   })
 })

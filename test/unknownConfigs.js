@@ -1,51 +1,21 @@
-const { describe, it, beforeEach } = require('node:test')
+const { describe, it, beforeEach, afterEach, mock } = require('node:test')
 const assert = require('node:assert')
-const Module = require('node:module')
-
-const loggerPath = require.resolve('roosevelt-logger')
-const sourceConfigsPath = require.resolve('../source-configs')
-
-// load a fresh copy of source-configs with a stand-in for roosevelt-logger, so the warnings this feature emits can be inspected
-function requireWithLoggerStub () {
-  const logs = { warn: [], error: [] }
-
-  class LoggerStub {
-    warn (...args) {
-      logs.warn.push(args.join(' '))
-    }
-
-    error (...args) {
-      logs.error.push(args.join(' '))
-    }
-
-    disableLogging () {}
-  }
-
-  const stub = new Module(loggerPath)
-  stub.filename = loggerPath
-  stub.loaded = true
-  stub.exports = LoggerStub
-
-  // stub roosevelt-logger only while source-configs is being required
-  const realLogger = require.cache[loggerPath]
-  require.cache[loggerPath] = stub
-  delete require.cache[sourceConfigsPath]
-  const sourceConfig = require('../source-configs')
-  if (realLogger) require.cache[loggerPath] = realLogger
-  else delete require.cache[loggerPath]
-
-  return { sourceConfig, logs }
-}
+const Logger = require('roosevelt-logger')
+const sourceConfig = require('../source-configs')
+const schema = require('./schema.json')
 
 describe('unknown configs', () => {
-  let sourceConfig
   let config
   let logs
-  let schema
 
   beforeEach(() => {
-    ({ sourceConfig, logs } = requireWithLoggerStub())
-    schema = require('./schema.json')
+    // collect logs instead of printing them
+    logs = { warn: [], error: [] }
+    mock.method(Logger.prototype, '_createLog', (name, args) => logs[name].push(args.join(' ')))
+  })
+
+  afterEach(() => {
+    mock.restoreAll()
   })
 
   it('should suggest the correct config when a top level config is misspelled', () => {
@@ -69,11 +39,14 @@ describe('unknown configs', () => {
   })
 
   it('should suggest the correct config when only the capitalization is wrong', () => {
-    config = sourceConfig(schema, {
-      sources: [{ sensitiveinfo: 'hunter2' }]
+    config = sourceConfig({ sensitiveInfo: { default: '' }, URL: { default: '' } }, {
+      sources: [{ SENSITIVEINFO: 'hunter2', url: 'example.com' }]
     })
 
-    assert.deepStrictEqual(config.unknownConfigs, [{ path: 'sensitiveinfo', suggestions: ['sensitiveInfo'] }])
+    assert.deepStrictEqual(config.unknownConfigs, [
+      { path: 'SENSITIVEINFO', suggestions: ['sensitiveInfo'] },
+      { path: 'url', suggestions: ['URL'] }
+    ])
   })
 
   it('should warn without a suggestion when nothing in the schema resembles the config', () => {
@@ -161,8 +134,8 @@ describe('unknown configs', () => {
     assert.deepStrictEqual(config.unknownConfigs, [])
   })
 
-  it('should not inspect the contents of a config whose schema entry is a primitive', () => {
-    // an object supplied to the apiRoute primitive is a value, not a level of the schema
+  it('should not inspect the contents of an object supplied to a config', () => {
+    // apiRoute is a config, so an object supplied to it is its value
     config = sourceConfig(schema, {
       sources: [{ apiRoute: { anythingGoesInHere: true } }]
     })

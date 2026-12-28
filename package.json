@@ -1,7 +1,7 @@
 {
   "name": "source-configs",
   "description": "🎛 A Node.js module that allows you to declaratively define a hierarchy of configuration values for your app from command line arguments, environment variables, or defaults based on a JSON schema you define within your app.",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "author": "Roosevelt Framework Team <rooseveltframework@gmail.com>",
   "contributors": [
     {
@@ -36,7 +36,7 @@
     "node": ">=22.5.0"
   },
   "dependencies": {
-    "roosevelt-logger": "2.0.1",
+    "roosevelt-logger": "2.0.2",
     "yargs-parser": "22.0.1"
   },
   "devDependencies": {
