@@ -69,4 +69,12 @@ describe('exposed features', () => {
 
     assert.strictEqual(config, null)
   })
+
+  it('should not throw when a transform function freezes the config', () => {
+    const config = sourceConfig({ alpha: { default: 'a' } }, {
+      transform: config => Object.freeze(config)
+    })
+
+    assert.deepStrictEqual(config, { alpha: 'a' })
+  })
 })

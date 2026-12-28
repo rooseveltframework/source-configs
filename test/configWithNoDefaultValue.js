@@ -7,4 +7,12 @@ describe('string with no default value', () => {
 
     assert.deepStrictEqual(config.stringWithoutDefault, 'stringWithoutDefault')
   })
+
+  it('should include the names of the groups a config is in', () => {
+    assert.deepStrictEqual(require('../source-configs')({ websocket: { port: {} } }), { websocket: { port: 'websocket.port' } })
+  })
+
+  it('should keep a default of null', () => {
+    assert.deepStrictEqual(require('../source-configs')({ port: { default: null } }), { port: null })
+  })
 })

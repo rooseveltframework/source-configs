@@ -2,10 +2,11 @@
 
 - `logging` *[Boolean]*: Whether or not source-configs will log to console. Default: `true`.
 
-- `sources` *[Array of Strings]*: An array of sources that can be a mix of built-in sources and custom source objects in order of priority.
+- `sources` *[Array of Strings or Objects]*: An array of sources that can be a mix of built-in sources and custom source objects in order of priority.
   - Built-in sources can be referenced in multiple ways:
     - Command line: `"command line"` or `"commandLineArg"`.
     - Environment variable: `"environment variable"` or `"envVar"`.
+  - Any other name is ignored and logs a warning suggesting the built-in source it most likely meant.
 
 Default:
 
@@ -55,7 +56,7 @@ const config = sourceConfigs(schema, {
   }
 })
 
-// access that config configs
+// access one of the configs
 console.log(config.websocket.port) // prints 43711
 ```
 
@@ -63,8 +64,10 @@ console.log(config.websocket.port) // prints 43711
 
 In addition to the configs your schema declares, the config source-configs returns carries the following properties:
 
-- `commandLineArgs` *[Array]*: All command line arguments passed to your application, including those not listened for by your schema. Powered by [yargs-parser](https://www.npmjs.com/package/yargs-parser).
+- `commandLineArgs` *[Object]*: All command line arguments passed to your application, including those not listened for by your schema. Powered by [yargs-parser](https://www.npmjs.com/package/yargs-parser).
 - `yargsParser` *[Function]*: The instance of [yargs-parser](https://www.npmjs.com/package/yargs-parser) that source-configs used to compile all command line arguments passed to your application.
-- `printHelp` *[Function]*: A function which will generate a help menu describing the command line arguments defined in the schema. Includes configs nested in groups, and masks the default of any config marked `secret`. Useful for if you want to define a `-h` or `--help` command line argument to print all available supported command line arguments. Just print `console.log(config.printHelp())` to print that information to your users.
-- `safelyPrintSchema` *[Function]*: A function which will print the fully post-processed schema to the console, but obscure any data that is marked as `secret`, including configs nested in groups.
-- `unknownConfigs` *[Array]*: The configs supplied by a custom source object that the schema doesn't define, each one an object with a `path` *[String]* and a `suggestions` *[Array of Strings]* listing the configs it most closely resembles, closest first. Empty when `suggestions` is set to `false`. These are non-enumerable, so they stay out of your config's own keys when it is iterated or serialized. If your schema declares a config by one of those names, the config you asked for wins and that property is not set.
+- `printHelp` *[Function]*: A function which will generate a help menu describing the command line arguments defined in the schema. Includes configs nested in groups, and masks the default of any config marked `secret`. Useful if you want to define a `-h` or `--help` command line argument to print all available supported command line arguments. Just print `console.log(config.printHelp())` to print that information to your users.
+- `safelyPrintSchema` *[Function]*: A function which will return a copy of the fully post-processed config with any data that is marked as `secret` obscured, including configs nested in groups. The text of a secret is also obscured in values built by user-defined functions or added by `transform`, e.g. `db://app:********@localhost`. This works for secrets that are URL encoded, but not for ones encoded any other way, such as base64. All other configs are shown as is, so mark every config that can hold sensitive information as `secret`.
+- `unknownConfigs` *[Array]*: The configs supplied by a custom source object that the schema doesn't define, each one an object with a `path` *[String]* and a `suggestions` *[Array of Strings]* listing the configs it most closely resembles, closest first. Empty when `suggestions` is set to `false`.
+
+These properties are non-enumerable, so they stay out of your config's own keys when it is iterated or serialized. If your schema declares a config by one of those names, the config you asked for wins and that property is not set. None of them are set if your `transform` function returns something that can't be extended, such as a frozen object.

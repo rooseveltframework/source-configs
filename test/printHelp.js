@@ -4,7 +4,7 @@ const assert = require('node:assert')
 let sourceConfig
 let config
 
-describe('Command Line Arguments', () => {
+describe('Help menu', () => {
   before(function () {
     sourceConfig = require('../source-configs')
     config = sourceConfig(require('./schema.json'))
@@ -63,6 +63,11 @@ describe('Help menu edge cases', () => {
     const config = sourceConfig({ pass: { commandLineArg: '--pass', default: 'hunter2', secret: true } })
     assert.strictEqual(config.printHelp().includes('hunter2'), false)
     assert.strictEqual(config.printHelp().includes('(default: ********)'), true)
+  })
+
+  it('should separate command line arguments that fill the column from the description', () => {
+    const config = sourceConfig({ host: { commandLineArg: ['--websocket-host-url', '--ws-host', '-h'], description: 'host' } })
+    assert.strictEqual(config.printHelp(), 'Options:\n  -h, --ws-host, --websocket-host-url host\n')
   })
 
   it('should print an object default as JSON', () => {

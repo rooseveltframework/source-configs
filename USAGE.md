@@ -6,7 +6,7 @@ Here's a simple example declaring that our application will use a WebSocket with
 
 ```javascript
 const sourceConfigs = require('source-configs')
-const schema = require({
+const schema = {
   websocket: {
     host: {
       description: 'WebSocket host URL',
@@ -22,13 +22,14 @@ const schema = require({
     },
     protocol: {
       description: 'Which WebSocket protocol',
+      default: 'ws',
       values: ['ws', 'wss'],
       commandLineArg: '--ws-protocol',
       envVar: 'WS_PROTOCOL'
     },
     url: 'user-defined function'
   }
-)
+}
 
 // define the user-defined function above
 schema.websocket.url = (config) => config.protocol + '://' + config.host + ':' + config.port
@@ -46,8 +47,9 @@ Schemas support the following metadata for each configurable property in order t
 
 - `description` *[String]*: Describe what this config will be used for. Also printed by `printHelp`. Can also be spelled `desc`, which takes effect when `description` is unset.
 - `default` *[any]*: Set a default value for this config. If not set, the default will be set to the config's name.
-  - Values sourced as strings, such as environment variables, are typecast to numbers and booleans where they look like one (`'2'` becomes `2`, `'false'` becomes `false`), unless the default is a non-empty string. A non-empty string default declares the config a string, so e.g. a zip code of `'01234'` keeps its leading zero.
-- `values` *[Array]*: Enumerated list of values that are valid. If not set, any value will be valid. Values are checked after typecasting, so an environment variable of `'8081'` matches a value of `8081`. An array config is valid when every one of its entries is a valid value.
+  - Values sourced as strings, such as command line arguments and environment variables, are typecast to numbers and booleans where they look like one (`'2'` becomes `2`, `'false'` becomes `false`), unless the default is a non-empty string. A non-empty string default declares the config a string, so e.g. a zip code of `'01234'` keeps its leading zero.
+  - Integers too large for a JavaScript number to hold exactly, e.g. `'123456789012345678'`, also stay strings.
+- `values` *[Array]*: Enumerated list of values that are valid. If not set, any value will be valid. Values are checked both before and after typecasting, so an environment variable of `'8081'` matches a value of `'8081'` or `8081`. An array config is valid when every one of its entries is a valid value. An invalid value is replaced with the default, or with `null` if there isn't one.
 - `commandLineArg` *[String or Array of Strings]*: Command line argument(s) to listen for that will set this config. If not set, source-configs will not listen for command line arguments to set the value for this config.
 - `envVar` *[String or Array of Strings]*: Environment variable(s) to listen for that will set this config. If not set, source-configs will not listen for an environment variable to set the value for this config.
 - `secret` *[Boolean]*: Whether or not this value is sensitive information, like a password. Secret values and defaults are masked by `printHelp` and `safelyPrintSchema`.
@@ -61,7 +63,7 @@ Additionally, a schema can be a function which has the parent config passed to i
 
 ### Custom configuration
 
-In addition to the above instantiation method, source-configs also accepts an optional configuration object that can be passed to the constructor as a second object like so:
+In addition to the above instantiation method, source-configs also accepts an optional configuration object that can be passed to it as a second argument like so:
 
 ```javascript
 const sourceConfigs = require('source-configs')
